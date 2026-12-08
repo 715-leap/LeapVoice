@@ -11,6 +11,7 @@ jobs:
         with: { gradle-version: '8.7' }
       - name: Download offline speech models
         run: |
+          mkdir -p app/src/main/assets
           for p in ru:vosk-model-small-ru-0.22 uz:vosk-model-small-uz-0.22 en:vosk-model-small-en-us-0.15; do
             l=${p%%:*}; m=${p#*:}
             curl -fLO https://alphacephei.com/vosk/models/$m.zip
