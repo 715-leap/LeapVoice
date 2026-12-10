@@ -47,6 +47,16 @@ public class MainActivity extends Activity implements RecognitionListener {
             btn.setOnClickListener(v -> load(l[1]));
             root.addView(btn);
         }
+        Button test = new Button(this);
+        test.setText("Тест нажатия (220, 330) через 5 с");
+        test.setTextSize(20);
+        test.setOnClickListener(v -> {
+            status.setText("Откройте Настройки, нажатие через 5 секунд");
+            new android.os.Handler(getMainLooper()).postDelayed(
+                    () -> status.setText(TapService.tap(220, 330)
+                            ? "Нажатие отправлено" : "Служба нажатий не включена"), 5000);
+        });
+        root.addView(test);
         setContentView(root);
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
