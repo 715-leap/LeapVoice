@@ -6,6 +6,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.widget.*;
 import org.json.JSONObject;
 import org.vosk.Model;
@@ -13,6 +15,7 @@ import org.vosk.Recognizer;
 import org.vosk.android.RecognitionListener;
 import org.vosk.android.SpeechService;
 import org.vosk.android.StorageService;
+import java.util.Locale;
 import java.util.Map;
 
 public class MainActivity extends Activity implements RecognitionListener {
@@ -23,6 +26,9 @@ public class MainActivity extends Activity implements RecognitionListener {
     private Model model;
     private SpeechService speech;
     private int generation;
+    private TextToSpeech tts;
+    private boolean ttsInit, ttsOk;
+    private String lang = "ru";
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
@@ -33,7 +39,7 @@ public class MainActivity extends Activity implements RecognitionListener {
         status.setTextSize(28);
         status.setText("Выберите язык / Tilni tanlang / Choose language");
         root.addView(status);
-        String[][] langs = {{"Русский", "model-ru"}, {"Oʻzbekcha", "model-uz"}, {"English", "model-en"}};
+        String[][] langs = {{"Русский", "ru"}, {"Oʻzbekcha", "uz"}, {"English", "en"}};
         for (String[] l : langs) {
             Button btn = new Button(this);
             btn.setText(l[0]);
@@ -44,6 +50,28 @@ public class MainActivity extends Activity implements RecognitionListener {
         setContentView(root);
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+        tts = new TextToSpeech(this, st -> {
+            ttsInit = st == TextToSpeech.SUCCESS;
+            if (ttsInit) tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override public void onStart(String id) {}
+                @Override public void onDone(String id) { resume(); }
+                @Override public void onError(String id) { resume(); }
+            });
+        });
+    }
+
+    // пока машина говорит, микрофон на паузе, чтобы не слышать самого себя
+    private void resume() { runOnUiThread(() -> { if (speech != null) speech.setPause(false); }); }
+
+    private void say(String text) {
+        status.setText(text);
+        if (!ttsInit || !ttsOk) return;
+        if (speech != null) speech.setPause(true);
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "u");
+    }
+
+    private String t(String ru, String en, String uz) {
+        return lang.equals("en") ? en : lang.equals("uz") ? uz : ru;
     }
 
     private void stop() {
@@ -51,46 +79,64 @@ public class MainActivity extends Activity implements RecognitionListener {
         if (model != null) { model.close(); model = null; }
     }
 
-    private void load(String name) {
+    private void load(String code) {
         stop();
+        lang = code;
+        ttsOk = false;
+        if (ttsInit) {
+            Locale loc = code.equals("uz") ? new Locale("uz", "UZ")
+                    : code.equals("en") ? Locale.US : new Locale("ru", "RU");
+            int r = tts.setLanguage(loc);
+            ttsOk = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED;
+        }
         int mine = ++generation;
         status.setText("...");
+        String name = "model-" + code;
         StorageService.unpack(this, name, name, m -> {
             if (mine != generation) { m.close(); return; }
             model = m;
             try {
                 speech = new SpeechService(new Recognizer(m, 16000f), 16000f);
                 speech.startListening(this);
-                status.setText("🎤");
+                if (ttsOk) say(t("Слушаю", "Listening", "Eshitaman"));
+                else status.setText("🎤" + (ttsInit ? "  (нет голоса для этого языка)" : "  (нет синтезатора речи)"));
             } catch (Exception e) { status.setText(e.toString()); }
         }, e -> status.setText(e.toString()));
     }
 
     private void run(Command c) {
         switch (c.type) {
-            case APP_OPEN: openApp(c.arg); break;
+            case APP_OPEN:
+                if (openApp(c.arg)) say(t("Открываю " + c.arg, "Opening " + c.arg, c.arg + " ochilmoqda"));
+                else say(t("Приложение не найдено", "App not found", "Ilova topilmadi"));
+                break;
             case HOME:
                 startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                say(t("Главный экран", "Home screen", "Bosh ekran"));
                 break;
-            case UNKNOWN: status.setText("? " + c.arg); break;
+            case UNKNOWN:
+                say(t("Не понял", "Didn't catch that", "Tushunmadim"));
+                break;
             default:
                 // Управление кузовом ещё не подключено: нужен API машины Leapmotor
-                status.setText(c.type + ": управление машиной пока не подключено");
+                say(t("Управление окнами и зеркалами пока не подключено",
+                        "Window and mirror control is not connected yet",
+                        "Oyna va koʻzgu boshqaruvi hali ulanmagan"));
         }
     }
 
-    private void openApp(String spoken) {
+    private boolean openApp(String spoken) {
         String want = ALIASES.getOrDefault(spoken, spoken);
         PackageManager pm = getPackageManager();
         Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         for (ResolveInfo r : pm.queryIntentActivities(query, 0)) {
             if (!want.isEmpty() && Command.normalize(r.loadLabel(pm).toString()).contains(want)) {
                 Intent i = pm.getLaunchIntentForPackage(r.activityInfo.packageName);
-                if (i != null) { startActivity(i); return; }
+                if (i != null) { startActivity(i); return true; }
             }
         }
-        status.setText("Не найдено: " + spoken);
+        return false;
     }
 
     @Override public void onResult(String json) {
@@ -103,5 +149,9 @@ public class MainActivity extends Activity implements RecognitionListener {
     @Override public void onFinalResult(String s) {}
     @Override public void onError(Exception e) { status.setText(e.toString()); }
     @Override public void onTimeout() {}
-    @Override protected void onDestroy() { generation++; stop(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        generation++; stop();
+        if (tts != null) { tts.stop(); tts.shutdown(); }
+        super.onDestroy();
+    }
 }
